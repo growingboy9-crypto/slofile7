@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta http-equiv="content-type" content="text/html; charset=UTF-8">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Slow-Mo GO!</title>
+<style>
+  body{margin:0;background:#000;color:#0f0;font-family:system-ui;overflow:hidden}
+  video{width:100vw;height:100vh;object-fit:cover}
+  #msg{
+    position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);
+    font-size:48px;font-weight:900;text-align:center;
+    background:rgba(0,0,0,0.75);padding:30px 60px;border-radius:30px;
+    z-index:10; cursor:pointer;
+  }
+
+  /* Playback controls overlay */
+  #playbackControls {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: linear-gradient(to top, rgba(0,0,0,0.9), transparent);
+    padding: 20px 20px 30px 20px;
+    display: none;
+    z-index: 15;
+  }
+  #playbackControls.visible {
+    display: block;
+  }
+  .controlButtons {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+    margin-bottom: 16px;
+  }
+  .controlBtn {
+    background: rgba(15,255,15,0.9);
+    color: #000;
+    border: none;
+    border-radius: 8px;
+    padding: 12px 20px;
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+    min-width: 80px;
+  }
+  .controlBtn:active {
+    background: rgba(15,255,15,0.6);
+  }
+  .controlBtn.small {
+    min-width: 60px;
+    padding: 12px 16px;
+  }
+  .scrubberContainer {
+    width: 100%;
+    padding: 0 10px;
+    box-sizing: border-box;
+  }
+  #scrubber {
+    width: 100%;
+    height: 6px;
+    -webkit-appearance: none;
+    appearance: none;
+    background: rgba(255,255,255,0.3);
+    border-radius: 3px;
+    outline: none;
+  }
+  #scrubber::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    background: #0f0;
+    border-radius: 50%;
+    cursor: pointer;
+  }
+  #scrubber::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+    background: #0f0;
+    border-radius: 50%;
+    cursor: pointer;
+    border: none;
+  }
+  .timeDisplay {
+    text-align: center;
+    color: #0f0;
+    font-size: 14px;
+    margin-top: 8px;
+    font-weight: 600;
+  }
+
+  /* Review panel shown AFTER playback finishes */
+  #review {
+    position: fixed;
+    inset: 0;
+    display: none;
+    z-index: 20;
+    background: rgba(0,0,0,0.70);
+    color: #0f0;
+  }
+  #reviewCard {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%,-50%);
+    width: min(92vw, 560px);
+    background: rgba(0,0,0,0.85);
+    border-radius: 26px;
+    padding: 24px 22px;
+    text-align: center;
+  }
+  #reviewCard h2 {
+    margin: 0 0 10px 0;
+    font-size: 34px;
+    color: #0f0;
+  }
+  #reviewInfo {
+    font-size: 14px;
+    opacity: 0.85;
+    margin: 8px 0 16px 0;
+    color: #b6ffb6;
+    line-height: 1.4;
+    word-break: break-word;
+  }
+  .btnRow { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; }
+  .btn {
+    font-size: 18px;
+    font-weight: 900;
+    padding: 14px 18px;
+    border-radius: 14px;
+    border: none;
+    cursor: pointer;
+  }
+  .btnSave { background:#0f0; color:#000; }
+  .btnShare { background:#0aa; color:#000; }
+  .btnReplay { background:#444; color:#fff; }
+  .btnContinue { background:#f00; color:#fff; }
+  .hint {
+    margin-top: 14px;
+    font-size: 13px;
+    color: #c6ffc6;
+    opacity: 0.9;
+    line-height: 1.35;
+  }
+</style>
+</head>
+<body>
+
+<video id="v" playsinline="" muted="muted"></video>
+<div id="msg">Tap anywhere to start</div>
+
+<!-- Playback controls (shown during video playback) -->
+<div id="playbackControls">
+  <div class="controlButtons">
+    <button class="controlBtn small" id="frameBackBtn">◀◀</button>
+    <button class="controlBtn" id="pausePlayBtn">PAUSE</button>
+    <button class="controlBtn small" id="frameForwardBtn">▶▶</button>
+  </div>
+  <div class="scrubberContainer">
+    <input type="range" id="scrubber" min="0" max="100" value="0" step="0.1">
+    <div class="timeDisplay" id="timeDisplay">0:00 / 0:00</div>
+  </div>
+</div>
+
+<!-- Review UI (appears AFTER slow-mo playback ends) -->
+<div id="review">
+  <div id="reviewCard">
+    <h2>Clip ready</h2>
+    <div id="reviewInfo"></div>
+    <div class="btnRow">
+      <button class="btn btnSave" id="saveBtn">SAVE</button>
+      <button class="btn btnShare" id="shareBtn">SHARE</button>
+      <button class="btn btnReplay" id="replayBtn">REPLAY</button>
+      <button class="btn btnContinue" id="continueBtn">CONTINUE</button>
+    </div>
+    <div class="hint" id="shareHint">
+      On iPhone, SHARE usually gives the best "Save Video" / "Save to Files" options.
+    </div>
+  </div>
+</div>
+
+<script>
+// Use a function to generate the beep using Web Audio API instead of the <audio> tag
+let audioContext;
+
+function playBeep() {
+    if (!audioContext) return; // Should be initialized after tap
+
+    const oscillator = audioContext.createOscillator();
+    const gainNode = audioContext.createGain();
+
+    oscillator.connect(gainNode);
+    gainNode.connect(audioContext.destination);
+
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(800, audioContext.currentTime);
+
+    gainNode.gain.setValueAtTime(1, audioContext.currentTime);
+    oscillator.start(audioContext.currentTime);
+    gainNode.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + 0.1);
+    oscillator.stop(audioContext.currentTime + 0.1);
+}
+
+const v = document.getElementById('v');
+const msg = document.getElementById('msg');
+
+// Playback control elements
+const playbackControls = document.getElementById('playbackControls');
+const pausePlayBtn = document.getElementById('pausePlayBtn');
+const frameBackBtn = document.getElementById('frameBackBtn');
+const frameForwardBtn = document.getElementById('frameForwardBtn');
+const scrubber = document.getElementById('scrubber');
+const timeDisplay = document.getElementById('timeDisplay');
+
+// Review elements
+const review = document.getElementById('review');
+const reviewInfo = document.getElementById('reviewInfo');
+const saveBtn = document.getElementById('saveBtn');
+const shareBtn = document.getElementById('shareBtn');
+const replayBtn = document.getElementById('replayBtn');
+const continueBtn = document.getElementById('continueBtn');
+const shareHint = document.getElementById('shareHint');
+
+let stream, rec, blobs = [];
+
+// For saving after playback:
+let lastBlob = null;
+let lastUrl = null;
+let lastFilename = null;
+
+// Prevent SpeechRecognition from re-arming while user is in review screen
+let allowListening = true;
+
+// Playback state
+let isPlaying = false;
+let isScrubbing = false;
+
+// Function to handle the initial setup after a user tap
+function initializeApp() {
+    if (!audioContext) {
+        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioContext.state === 'suspended') {
+        audioContext.resume();
+    }
+
+    navigator.mediaDevices.getUserMedia({
+      video: { facingMode:"environment", width:{ideal:1920}, height:{ideal:1080}, frameRate:{ideal:240} },
+      audio: true
+    }).then(s => {
+      stream = s;
+      v.srcObject = stream;
+      startListening();
+    }).catch(e => msg.innerHTML = "Camera/mic error");
+}
+
+// Add event listener for the first user tap
+msg.addEventListener('click', function _listener() {
+    initializeApp();
+    msg.removeEventListener('click', _listener);
+});
+
+const recognition = new (window.SpeechRecognition || window.webkitSpeechRecognition)();
+recognition.lang = 'en-US';
+recognition.continuous = false;
+recognition.interimResults = false;
+recognition.maxAlternatives = 1;
+
+function startListening() {
+  if (!allowListening) return;
+  msg.innerHTML = "Listening...<br>Say "GO"";
+  recognition.start();
+}
+
+recognition.onresult = e => {
+  const said = e.results[0][0].transcript.toLowerCase();
+  if (said.includes('go') || said.includes('go!') || said === 'go') {
+    playBeep();
+    msg.innerHTML = "RECORDING 240fps...<br>9 seconds";
+    recordSlowMo();
+  } else {
+    setTimeout(startListening, 200);
+  }
+};
+
+recognition.onerror = recognition.onend = () => {
+  if (!allowListening) return;
+  setTimeout(startListening, 300);
+};
+
+function bytesToNice(n) {
+  if (!Number.isFinite(n)) return '';
+  if (n < 1024) return n + ' B';
+  const kb = n / 1024;
+  if (kb < 1024) return kb.toFixed(1) + ' KB';
+  const mb = kb / 1024;
+  if (mb < 1024) return mb.toFixed(1) + ' MB';
+  const gb = mb / 1024;
+  return gb.toFixed(2) + ' GB';
+}
+
+function makeFilename() {
+  const ts = new Date().toISOString().replace(/[:.]/g, '-');
+  return `slowmo_${ts}.mp4`;
+}
+
+function formatTime(seconds) {
+  if (!isFinite(seconds)) return '0:00';
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+function updateTimeDisplay() {
+  const current = v.currentTime || 0;
+  const duration = v.duration || 0;
+  timeDisplay.textContent = `${formatTime(current)} / ${formatTime(duration)}`;
+}
+
+function updateScrubber() {
+  if (isScrubbing) return;
+  const duration = v.duration || 0;
+  if (duration > 0) {
+    scrubber.value = (v.currentTime / duration) * 100;
+  }
+  updateTimeDisplay();
+}
+
+function showPlaybackControls() {
+  playbackControls.classList.add('visible');
+  isPlaying = !v.paused;
+  updatePausePlayButton();
+}
+
+function hidePlaybackControls() {
+  playbackControls.classList.remove('visible');
+}
+
+function updatePausePlayButton() {
+  pausePlayBtn.textContent = isPlaying ? 'PAUSE' : 'PLAY';
+}
+
+function showReviewUI() {
+  hidePlaybackControls();
+  
+  // Populate info
+  const settings = stream?.getVideoTracks?.()?.[0]?.getSettings?.() || {};
+  const fps = settings.frameRate ? Math.round(settings.frameRate) : '?';
+  const w = settings.width || '?';
+  const h = settings.height || '?';
+
+  reviewInfo.innerHTML =
+    `Got track: ${fps} fps @ ${w}×${h}<br>` +
+    `File: ${lastFilename}<br>` +
+    `Size: ${bytesToNice(lastBlob?.size || 0)}`;
+
+  // Share button support hint
+  const canWebShareFiles = !!(navigator.share && window.File);
+  shareBtn.style.display = canWebShareFiles ? 'inline-block' : 'none';
+  shareHint.style.display = canWebShareFiles ? 'block' : 'none';
+
+  review.style.display = 'block';
+}
+
+function hideReviewUI() {
+  review.style.display = 'none';
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  // revoke after a bit
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+async function shareBlob(blob, filename) {
+  // Best-effort Web Share (iOS share sheet). If it fails, fall back to opening the video.
+  try {
+    const file = new File([blob], filename, { type: blob.type || 'video/mp4' });
+    if (navigator.canShare && !navigator.canShare({ files: [file] })) throw new Error('cannot share files');
+    await navigator.share({ files: [file], title: 'Slow-Mo Clip' });
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function recordSlowMo() {
+  blobs = [];
+
+  // Pause re-arming while recording/playback/review
+  allowListening = false;
+  try { recognition.abort(); } catch {}
+
+  rec = new MediaRecorder(stream, {mimeType:'video/mp4'});
+  rec.ondataavailable = e => e.data.size && blobs.push(e.data);
+  rec.start();
+  await new Promise(r => setTimeout(r, 9000));
+  rec.stop();
+
+  rec.onstop = () => {
+    // Build blob/url exactly like before
+    lastBlob = new Blob(blobs, {type:'video/mp4'});
+    if (lastUrl) URL.revokeObjectURL(lastUrl);
+    lastUrl = URL.createObjectURL(lastBlob);
+    lastFilename = makeFilename();
+
+    // Playback exactly like before
+    v.srcObject = null;
+    v.src = lastUrl;
+    v.playbackRate = 0.25;
+    v.play();
+    msg.innerHTML = "";
+    
+    // Show playback controls
+    showPlaybackControls();
+    isPlaying = true;
+
+    // ONLY change: after playback ends, show review UI instead of immediately looping
+    v.onended = () => {
+      isPlaying = false;
+      showReviewUI();
+    };
+  };
+}
+
+// Playback control handlers
+pausePlayBtn.onclick = () => {
+  if (v.paused) {
+    v.play();
+    isPlaying = true;
+  } else {
+    v.pause();
+    isPlaying = false;
+  }
+  updatePausePlayButton();
+};
+
+frameBackBtn.onclick = () => {
+  if (!v.duration) return;
+  // Go back by approximately 1 frame at 240fps = 1/240 ≈ 0.00417 seconds
+  // But since we're playing at 0.25x, each displayed frame is 4x longer
+  v.currentTime = Math.max(0, v.currentTime - (1/60)); // Go back 1/60 second
+  updateScrubber();
+};
+
+frameForwardBtn.onclick = () => {
+  if (!v.duration) return;
+  // Go forward by approximately 1 frame
+  v.currentTime = Math.min(v.duration, v.currentTime + (1/60));
+  updateScrubber();
+};
+
+scrubber.addEventListener('input', () => {
+  isScrubbing = true;
+  const duration = v.duration || 0;
+  v.currentTime = (scrubber.value / 100) * duration;
+  updateTimeDisplay();
+});
+
+scrubber.addEventListener('change', () => {
+  isScrubbing = false;
+});
+
+// Update scrubber and time as video plays
+v.addEventListener('timeupdate', updateScrubber);
+v.addEventListener('loadedmetadata', () => {
+  scrubber.value = 0;
+  updateTimeDisplay();
+});
+
+v.addEventListener('play', () => {
+  isPlaying = true;
+  updatePausePlayButton();
+});
+
+v.addEventListener('pause', () => {
+  isPlaying = false;
+  updatePausePlayButton();
+});
+
+// Review buttons
+saveBtn.onclick = () => {
+  if (!lastBlob) return;
+  downloadBlob(lastBlob, lastFilename || 'slowmo.mp4');
+};
+
+shareBtn.onclick = async () => {
+  if (!lastBlob) return;
+  const ok = await shareBlob(lastBlob, lastFilename || 'slowmo.mp4');
+  if (!ok) {
+    // fallback: open in new tab so user can use iOS share from the video viewer
+    window.open(lastUrl, '_blank');
+  }
+};
+
+replayBtn.onclick = () => {
+  hideReviewUI();
+  if (!lastUrl) return;
+  v.srcObject = null;
+  v.src = lastUrl;
+  v.playbackRate = 0.25;
+  v.currentTime = 0;
+  v.play();
+  showPlaybackControls();
+  isPlaying = true;
+  v.onended = () => {
+    isPlaying = false;
+    showReviewUI();
+  };
+};
+
+continueBtn.onclick = () => {
+  hideReviewUI();
+  hidePlaybackControls();
+
+  // Return to live camera and resume listening loop
+  v.onended = null;
+  v.src = '';
+  v.srcObject = stream;
+
+  // Important: iOS sometimes needs an explicit play()
+  try { v.playbackRate = 1.0; v.play(); } catch {}
+
+  allowListening = true;
+  startListening();
+};
+</script>
+</body></html>
